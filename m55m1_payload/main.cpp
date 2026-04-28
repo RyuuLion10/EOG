@@ -56,6 +56,7 @@ constexpr const char* kWifiSsid     = "M55_EOG";
 constexpr const char* kWifiPassword = "12345678";
 constexpr uint16_t  kWifiServerPort = 5000U;
 constexpr size_t    kSlidingWindowStrideSamples = 250U;
+constexpr float     kMinPredictionConfidence = 0.70f;
 
 static float g_ch0Cycle[eog::kCycleSamples]      ACTIVATION_BUF_ATTRIBUTE;
 static float g_ch1Cycle[eog::kCycleSamples]      ACTIVATION_BUF_ATTRIBUTE;
@@ -341,7 +342,7 @@ bool TryParseSampleLine(const char* line, float& outCh0, float& outCh1)
     unsigned int seq = 0, c0 = 0, c1 = 0, chk = 0;
     const int n = std::sscanf(line, "%u,%u,%u,%x", &seq, &c0, &c1, &chk);
     if (n != 4) {
-        if (g_badFormatCount < 5U) {
+        if (g_badFormatCount < 100) {
             printf("[M55] BAD FORMAT (n=%d): \"%s\"\n", n, line);
         }
         g_badFormatCount++;
@@ -369,7 +370,8 @@ bool TryParseSampleLine(const char* line, float& outCh0, float& outCh1)
     if (g_seqInitialized) {
         if (seq16 != g_expectedSeq) {
             g_seqMissCount++;
-            g_cycleWriteIndex = 0;   // 跳號 → cycle 重置避免推論視窗污染
+            //printf("[M55] SEQ MISS: expect=%u got=%u -> reset cycle\n",(unsigned)g_expectedSeq, (unsigned)seq16);
+            //g_cycleWriteIndex = 0;   // 跳號 → cycle 重置避免推論視窗污染
         }
     } else {
         g_seqInitialized = true;
@@ -612,7 +614,17 @@ bool RunInferenceOnCurrentCycle(arm::app::NNModel& model, TfLiteTensor* inputTen
                eog::kLabels[c], (double)(summed[c] / windowStarts.size()),
                (double)peak[c], (unsigned)votes[c]);
     }
-    printf("Final: %s\n", eog::kLabels[finalIdx]);
+    const float finalMeanConfidence = summed[finalIdx] / static_cast<float>(windowStarts.size());
+    printf("Final: %s (mean=%.4f, threshold=%.4f)\n",
+           eog::kLabels[finalIdx],
+           (double)finalMeanConfidence,
+           (double)kMinPredictionConfidence);
+
+    if (finalMeanConfidence < kMinPredictionConfidence) {
+        printf("Prediction suppressed: confidence below threshold.\n");
+        return true;
+    }
+
     PrintPrediction(peakResults[finalIdx]);
 
     const size_t downIdx = FindLabelIndex("down");
@@ -631,7 +643,7 @@ bool RunInferenceOnCurrentCycle(arm::app::NNModel& model, TfLiteTensor* inputTen
 
 bool HandleLine(arm::app::NNModel& model, TfLiteTensor* inputTensor, char* line)
 {
-    printf("RX: %s\n", line);
+    //printf("RX: %s\n", line);
 
     if (std::strcmp(line, "help")  == 0) { PrintStreamingHelp(); return true; }
     if (std::strcmp(line, "reset") == 0) {
@@ -726,7 +738,7 @@ int main()
         return 1;
     }
 
-    info("Tensor arena cache policy: WTRA\n");
+    //info("Tensor arena cache policy: WTRA\n");
     const std::vector<ARM_MPU_Region_t> mpuConfig = {
         {
             ARM_MPU_RBAR(((unsigned)arm::app::tensorArena), ARM_MPU_SH_NON, 0, 1, 1),
