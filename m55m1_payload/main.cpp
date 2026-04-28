@@ -57,6 +57,7 @@ constexpr const char* kWifiPassword = "12345678";
 constexpr uint16_t  kWifiServerPort = 5000U;
 constexpr size_t    kSlidingWindowStrideSamples = 250U;
 constexpr float     kMinPredictionConfidence = 0.70f;
+constexpr size_t    kMinConsecutiveControlWindows = 2U;
 
 static float g_ch0Cycle[eog::kCycleSamples]      ACTIVATION_BUF_ATTRIBUTE;
 static float g_ch1Cycle[eog::kCycleSamples]      ACTIVATION_BUF_ATTRIBUTE;
@@ -569,6 +570,13 @@ bool RunInferenceOnCurrentCycle(arm::app::NNModel& model, TfLiteTensor* inputTen
     std::array<size_t, eog::kClassCount> peakStarts = {0U};
     std::array<PredictionResult, eog::kClassCount> peakResults = {};
     std::array<bool, eog::kClassCount> havePeak = {false};
+    const size_t downIdx = FindLabelIndex("down");
+    const size_t upIdx   = FindLabelIndex("up");
+    size_t currentControlRunIdx = eog::kClassCount;
+    size_t currentControlRunLen = 0U;
+    size_t bestControlRunIdx = eog::kClassCount;
+    size_t bestControlRunLen = 0U;
+    float bestControlRunPeak = 0.0f;
 
     printf("\nSliding-window search (count=%u):\n", (unsigned)windowStarts.size());
 
@@ -586,6 +594,30 @@ bool RunInferenceOnCurrentCycle(arm::app::NNModel& model, TfLiteTensor* inputTen
         printf("  win[%u] [%u..%u] -> %-8s (conf=%.4f)\n",
                (unsigned)wi, (unsigned)s, (unsigned)(s + eog::kWindowSamples - 1U),
                eog::kLabels[r.bestIdx], (double)r.bestProbability);
+
+        size_t windowControlIdx = eog::kClassCount;
+        if (r.bestIdx == downIdx || r.bestIdx == upIdx) {
+            windowControlIdx = r.bestIdx;
+        }
+        if (windowControlIdx < eog::kClassCount) {
+            if (currentControlRunIdx == windowControlIdx) {
+                ++currentControlRunLen;
+            } else {
+                currentControlRunIdx = windowControlIdx;
+                currentControlRunLen = 1U;
+            }
+
+            const float runPeak = r.probabilities[windowControlIdx];
+            if ((currentControlRunLen > bestControlRunLen) ||
+                (currentControlRunLen == bestControlRunLen && runPeak > bestControlRunPeak)) {
+                bestControlRunIdx = windowControlIdx;
+                bestControlRunLen = currentControlRunLen;
+                bestControlRunPeak = runPeak;
+            }
+        } else {
+            currentControlRunIdx = eog::kClassCount;
+            currentControlRunLen = 0U;
+        }
 
         votes[r.bestIdx]++;
         for (size_t c = 0; c < eog::kClassCount; ++c) {
@@ -627,17 +659,24 @@ bool RunInferenceOnCurrentCycle(arm::app::NNModel& model, TfLiteTensor* inputTen
 
     PrintPrediction(peakResults[finalIdx]);
 
-    const size_t downIdx = FindLabelIndex("down");
-    const size_t upIdx   = FindLabelIndex("up");
-    size_t controlIdx = eog::kClassCount;
-    if (downIdx < eog::kClassCount && upIdx < eog::kClassCount) {
-        controlIdx = (peak[upIdx] > peak[downIdx]) ? upIdx : downIdx;
+    const size_t blinkIdx = FindLabelIndex("blink");
+    if (blinkIdx < eog::kClassCount && finalIdx == blinkIdx) {
+        printf("Control suppressed: final class is blink/background.\n");
+        return true;
     }
-    if (controlIdx < eog::kClassCount) {
-        printf("Control: %s (peak=%.4f)\n", eog::kLabels[controlIdx],
-               (double)peak[controlIdx]);
-        WifiSendDecisionForLabel(controlIdx);
+
+    if (bestControlRunLen < kMinConsecutiveControlWindows ||
+        bestControlRunIdx >= eog::kClassCount) {
+        printf("Control suppressed: need %u consecutive windows with the same direction.\n",
+               (unsigned)kMinConsecutiveControlWindows);
+        return true;
     }
+
+    printf("Control: %s (run=%u, peak=%.4f)\n",
+           eog::kLabels[bestControlRunIdx],
+           (unsigned)bestControlRunLen,
+           (double)bestControlRunPeak);
+    WifiSendDecisionForLabel(bestControlRunIdx);
     return true;
 }
 

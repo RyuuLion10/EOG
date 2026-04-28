@@ -34,6 +34,12 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["tensorflow", "pytorch"],
         help="Training backend. TensorFlow is the default board-deployment path.",
     )
+    parser.add_argument(
+        "--exclude-labels",
+        type=str,
+        default="",
+        help="Comma-separated labels to exclude from training, for example: blink",
+    )
     parser.add_argument("--target-sample-rate-hz", type=int, default=500)
     parser.add_argument("--bandpass-low-hz", type=float, default=0.0)
     parser.add_argument("--bandpass-high-hz", type=float, default=0.0)
@@ -56,6 +62,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--learning-rate", type=float, default=1e-3)
     parser.add_argument("--weight-decay", type=float, default=1e-4)
     parser.add_argument("--patience", type=int, default=5)
+    parser.add_argument(
+        "--class-weight-power",
+        type=float,
+        default=1.0,
+        help="Exponent applied to inverse-frequency TensorFlow class weights. 1.0 keeps the default behavior.",
+    )
     parser.add_argument("--seed", type=int, default=42)
     return parser
 
@@ -63,10 +75,14 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     args = build_parser().parse_args()
     train_fn = train_cnn_model_tf if args.backend == "tensorflow" else train_cnn_model
-    train_fn(
+    exclude_labels = tuple(
+        label.strip().lower() for label in args.exclude_labels.split(",") if label.strip()
+    )
+    common_kwargs = dict(
         data_dir=args.data_dir,
         output_dir=args.output_dir,
         model_type=args.model_type,
+        exclude_labels=exclude_labels,
         seed=args.seed,
         target_sample_rate_hz=args.target_sample_rate_hz,
         bandpass_low_hz=args.bandpass_low_hz,
@@ -91,6 +107,13 @@ def main() -> None:
         weight_decay=args.weight_decay,
         patience=args.patience,
     )
+    if args.backend == "tensorflow":
+        train_fn(
+            **common_kwargs,
+            class_weight_power=args.class_weight_power,
+        )
+    else:
+        train_fn(**common_kwargs)
 
 
 if __name__ == "__main__":

@@ -329,6 +329,8 @@ def extract_cycle_action_windows(
     window_duration_sec: float | None = None,
     window_center_offset_ms: int = 250,
     cycle_baseline_ms: int = 0,
+    stride_ms: int = 0,
+    max_windows_per_cycle: int = 1,
 ) -> list[np.ndarray]:
     cycle_windows = extract_cycle_segments(
         signal_pair,
@@ -340,6 +342,7 @@ def extract_cycle_action_windows(
     window_length = max(1, int(round(sample_rate_hz * (window_duration_sec or action_phase_duration_sec))))
     center_offset = int(round(sample_rate_hz * window_center_offset_ms / 1000.0))
     action_center = action_start + action_length // 2 + center_offset
+    stride_samples = max(1, int(round(sample_rate_hz * stride_ms / 1000.0))) if stride_ms > 0 else window_length
 
     windows = []
     for cycle in cycle_windows:
@@ -353,14 +356,35 @@ def extract_cycle_action_windows(
         if len(aligned_cycle) < action_start + action_length:
             windows.append(_resample_pair(aligned_cycle, target_length=window_length))
             continue
-        start = action_center - window_length // 2
-        start = max(0, start)
-        end = min(len(aligned_cycle), start + window_length)
-        start = max(0, end - window_length)
-        window = aligned_cycle[start:end]
-        if len(window) < window_length:
-            window = _resample_pair(window, target_length=window_length)
-        windows.append(window.astype(np.float32, copy=True))
+        base_start = action_center - window_length // 2
+        base_start = max(0, base_start)
+        base_end = min(len(aligned_cycle), base_start + window_length)
+        base_start = max(0, base_end - window_length)
+
+        candidate_starts: list[int] = [int(base_start)]
+        max_start = max(0, len(aligned_cycle) - window_length)
+        step = 1
+        while len(candidate_starts) < max(1, max_windows_per_cycle):
+            added = False
+            for direction in (-1, 1):
+                candidate = base_start + direction * step * stride_samples
+                candidate = min(max(0, candidate), max_start)
+                if candidate not in candidate_starts:
+                    candidate_starts.append(int(candidate))
+                    added = True
+                    if len(candidate_starts) >= max(1, max_windows_per_cycle):
+                        break
+            if not added:
+                break
+            step += 1
+
+        for start in sorted(candidate_starts):
+            end = min(len(aligned_cycle), start + window_length)
+            start = max(0, end - window_length)
+            window = aligned_cycle[start:end]
+            if len(window) < window_length:
+                window = _resample_pair(window, target_length=window_length)
+            windows.append(window.astype(np.float32, copy=True))
     return windows
 
 
@@ -454,8 +478,6 @@ def extract_windows_from_recording(
         sample_rate_hz=recording.sample_rate_hz,
         preprocessing_config=preprocessing_config,
     )
-    del stride_ms
-    del max_windows
     del min_non_overlap_ratio
 
     action_windows = extract_cycle_action_windows(
@@ -467,8 +489,10 @@ def extract_windows_from_recording(
         window_duration_sec=window_ms / 1000.0,
         window_center_offset_ms=window_center_offset_ms,
         cycle_baseline_ms=preprocessing_config.cycle_baseline_ms,
+        stride_ms=stride_ms,
+        max_windows_per_cycle=max_windows,
     )
-    return [
+    normalized = [
         normalize_cycle_window(
             window,
             sample_rate_hz=preprocessing_config.target_sample_rate_hz,
@@ -476,6 +500,9 @@ def extract_windows_from_recording(
         )
         for window in action_windows
     ]
+    if max_windows > 0:
+        return normalized[:max_windows]
+    return normalized
 
 
 def build_window_dataset(
@@ -998,6 +1025,7 @@ def train_cnn_model(
     data_dir: str | Path,
     output_dir: str | Path,
     model_type: str = "baseline_cnn",
+    exclude_labels: tuple[str, ...] = (),
     seed: int = 42,
     target_sample_rate_hz: int = 500,
     bandpass_low_hz: float = 0.0,
@@ -1024,6 +1052,11 @@ def train_cnn_model(
 ) -> dict[str, object]:
     set_seed(seed)
     recordings = load_recordings(data_dir)
+    excluded = {label.lower() for label in exclude_labels}
+    if excluded:
+        recordings = [record for record in recordings if record.action not in excluded]
+    if not recordings:
+        raise ValueError("No recordings remain after applying exclude_labels.")
     actions = sorted({record.action for record in recordings})
     label_to_index = {label: idx for idx, label in enumerate(actions)}
     index_to_label = {idx: label for label, idx in label_to_index.items()}

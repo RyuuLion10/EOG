@@ -26,10 +26,10 @@ static constexpr size_t kInputChannels = 2;
 static constexpr size_t kInputElementCount = kInputFrames * kInputChannels;
 static constexpr size_t kClassCount = 5;
 
-static constexpr float kInputScale = 0.08188153058290482f;
-static constexpr int32_t kInputZeroPoint = 21;
-static constexpr float kOutputScale = 0.04140302538871765f;
-static constexpr int32_t kOutputZeroPoint = 0;
+static constexpr float kInputScale = 0.04458124563097954f;
+static constexpr int32_t kInputZeroPoint = 10;
+static constexpr float kOutputScale = 0.0729014202952385f;
+static constexpr int32_t kOutputZeroPoint = 4;
 
 static constexpr const char* kLabels[kClassCount] = {
     "blink",

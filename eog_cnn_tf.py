@@ -32,9 +32,11 @@ def set_seed(seed: int) -> None:
         pass
 
 
-def _class_weights(y: np.ndarray, num_classes: int) -> dict[int, float]:
+def _class_weights(y: np.ndarray, num_classes: int, power: float = 1.0) -> dict[int, float]:
     counts = np.bincount(y, minlength=num_classes).astype(np.float32)
     weights = counts.sum() / np.maximum(counts, 1.0)
+    if power != 1.0:
+        weights = np.power(weights, power)
     weights = weights / weights.mean()
     return {int(index): float(value) for index, value in enumerate(weights)}
 
@@ -220,6 +222,7 @@ def train_cnn_model_tf(
     data_dir: str | Path,
     output_dir: str | Path,
     model_type: str = "baseline_cnn",
+    exclude_labels: tuple[str, ...] = (),
     seed: int = 42,
     target_sample_rate_hz: int = 500,
     bandpass_low_hz: float = 0.0,
@@ -243,6 +246,7 @@ def train_cnn_model_tf(
     learning_rate: float = 1e-3,
     weight_decay: float = 1e-4,
     patience: int = 5,
+    class_weight_power: float = 1.0,
 ) -> dict[str, object]:
     if model_type != "baseline_cnn":
         raise ValueError(
@@ -252,6 +256,11 @@ def train_cnn_model_tf(
 
     set_seed(seed)
     recordings = load_recordings(data_dir)
+    excluded = {label.lower() for label in exclude_labels}
+    if excluded:
+        recordings = [record for record in recordings if record.action not in excluded]
+    if not recordings:
+        raise ValueError("No recordings remain after applying exclude_labels.")
     actions = sorted({record.action for record in recordings})
     label_to_index = {label: idx for idx, label in enumerate(actions)}
     index_to_label = {idx: label for label, idx in label_to_index.items()}
@@ -358,7 +367,11 @@ def train_cnn_model_tf(
         train_sequence,
         validation_data=(val_x, y_val),
         epochs=epochs,
-        class_weight=_class_weights(y_train, num_classes=len(actions)),
+        class_weight=_class_weights(
+            y_train,
+            num_classes=len(actions),
+            power=class_weight_power,
+        ),
         verbose=2,
         callbacks=callbacks,
     )
@@ -457,6 +470,7 @@ def train_cnn_model_tf(
             "learning_rate": learning_rate,
             "weight_decay": weight_decay,
             "patience": patience,
+            "class_weight_power": class_weight_power,
         },
         "training": {
             "best_epoch": best_epoch,
