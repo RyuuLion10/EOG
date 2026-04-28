@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 
 from eog_cnn import train_cnn_model
+from eog_cnn_tf import train_cnn_model_tf
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -25,6 +26,13 @@ def build_parser() -> argparse.ArgumentParser:
         type=str,
         default="baseline_cnn",
         choices=["baseline_cnn", "shallow_cnn", "cnn_bilstm", "tcn", "cnn_channel_attention"],
+    )
+    parser.add_argument(
+        "--backend",
+        type=str,
+        default="tensorflow",
+        choices=["tensorflow", "pytorch"],
+        help="Training backend. TensorFlow is the default board-deployment path.",
     )
     parser.add_argument("--target-sample-rate-hz", type=int, default=500)
     parser.add_argument("--bandpass-low-hz", type=float, default=0.0)
@@ -54,7 +62,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     args = build_parser().parse_args()
-    train_cnn_model(
+    train_fn = train_cnn_model_tf if args.backend == "tensorflow" else train_cnn_model
+    train_fn(
         data_dir=args.data_dir,
         output_dir=args.output_dir,
         model_type=args.model_type,

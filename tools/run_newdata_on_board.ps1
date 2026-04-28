@@ -35,6 +35,7 @@ try {
         if ($InterLineDelayMs -gt 0) {
             Start-Sleep -Milliseconds $InterLineDelayMs
         }
+        
     }
 
     $deadline = (Get-Date).AddMilliseconds($ReadTimeoutMs)

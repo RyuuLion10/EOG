@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import tensorflow as tf
 import torch
 
 from eog_cnn import (
@@ -15,11 +16,56 @@ from eog_cnn import (
     normalize_cycle_window,
     preprocess_recording,
 )
+from eog_cnn_tf import PyTorchKaimingUniform
 
 
 def load_model(
     model_path: Path,
-) -> tuple[torch.nn.Module, dict[str, int], dict[int, str], dict[str, object]]:
+) -> tuple[object, dict[str, int], dict[int, str], dict[str, object], str]:
+    if model_path.is_dir():
+        keras_path = model_path / "eog_1dcnn.keras"
+        metadata_path = model_path / "training_metadata.json"
+        if keras_path.exists() and metadata_path.exists():
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+            label_to_index = {str(k): int(v) for k, v in metadata["label_to_index"].items()}
+            raw_index_to_label = metadata["index_to_label"]
+            index_to_label = {int(k): str(v) for k, v in raw_index_to_label.items()}
+            config = metadata.get("config", {})
+            model = tf.keras.models.load_model(
+                keras_path,
+                compile=False,
+                custom_objects={"PyTorchKaimingUniform": PyTorchKaimingUniform},
+            )
+            return model, label_to_index, index_to_label, config, "tensorflow"
+
+        pt_path = model_path / "eog_1dcnn.pt"
+        if pt_path.exists():
+            model_path = pt_path
+        else:
+            raise FileNotFoundError(
+                f"No supported model found in {model_path}. "
+                "Expected eog_1dcnn.keras + training_metadata.json or eog_1dcnn.pt."
+            )
+
+    if model_path.suffix.lower() in {".keras", ".h5"}:
+        if model_path.is_dir():
+            keras_path = model_path / "eog_1dcnn.keras"
+            metadata_path = model_path / "training_metadata.json"
+        else:
+            keras_path = model_path
+            metadata_path = model_path.with_name("training_metadata.json")
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        label_to_index = {str(k): int(v) for k, v in metadata["label_to_index"].items()}
+        raw_index_to_label = metadata["index_to_label"]
+        index_to_label = {int(k): str(v) for k, v in raw_index_to_label.items()}
+        config = metadata.get("config", {})
+        model = tf.keras.models.load_model(
+            keras_path,
+            compile=False,
+            custom_objects={"PyTorchKaimingUniform": PyTorchKaimingUniform},
+        )
+        return model, label_to_index, index_to_label, config, "tensorflow"
+
     checkpoint = torch.load(model_path, map_location="cpu")
     label_to_index = {str(k): int(v) for k, v in checkpoint["label_to_index"].items()}
     raw_index_to_label = checkpoint["index_to_label"]
@@ -29,11 +75,12 @@ def load_model(
     model = build_model(model_type=model_type, num_classes=len(label_to_index))
     model.load_state_dict(checkpoint["model_state_dict"])
     model.eval()
-    return model, label_to_index, index_to_label, config
+    return model, label_to_index, index_to_label, config, "pytorch"
 
 
 def predict_recording(
-    model: torch.nn.Module,
+    model: object,
+    backend: str,
     index_to_label: dict[int, str],
     ch1_file: Path,
     ch2_file: Path,
@@ -76,27 +123,33 @@ def predict_recording(
 
     logits_list = []
     cycle_predictions = []
-    with torch.no_grad():
-        for cycle_index, window in enumerate(windows, start=1):
-            tensor = torch.from_numpy(window.T.astype(np.float32)).unsqueeze(0)
-            logits = model(tensor)
-            probabilities = torch.softmax(logits, dim=1).cpu().numpy()[0]
-            logits_list.append(logits.cpu().numpy()[0])
-            label_index = int(np.argmax(probabilities))
-            cycle_predictions.append(
-                {
-                    "cycle": cycle_index,
-                    "label": index_to_label[label_index],
-                    "confidence": float(probabilities[label_index]),
-                    "probabilities": {
-                        index_to_label[idx]: float(probabilities[idx])
-                        for idx in sorted(index_to_label)
-                    },
-                }
-            )
+    for cycle_index, window in enumerate(windows, start=1):
+        if backend == "tensorflow":
+            tensor = window.astype(np.float32)[np.newaxis, ...]
+            logits = np.asarray(model.predict(tensor, verbose=0), dtype=np.float32)
+            probabilities = tf.nn.softmax(logits, axis=1).numpy()[0]
+            logits_list.append(logits[0])
+        else:
+            with torch.no_grad():
+                tensor = torch.from_numpy(window.T.astype(np.float32)).unsqueeze(0)
+                logits = model(tensor)
+                probabilities = torch.softmax(logits, dim=1).cpu().numpy()[0]
+                logits_list.append(logits.cpu().numpy()[0])
+        label_index = int(np.argmax(probabilities))
+        cycle_predictions.append(
+            {
+                "cycle": cycle_index,
+                "label": index_to_label[label_index],
+                "confidence": float(probabilities[label_index]),
+                "probabilities": {
+                    index_to_label[idx]: float(probabilities[idx])
+                    for idx in sorted(index_to_label)
+                },
+            }
+        )
 
     mean_logits = np.mean(np.stack(logits_list), axis=0)
-    mean_probabilities = torch.softmax(torch.from_numpy(mean_logits), dim=0).numpy()
+    mean_probabilities = tf.nn.softmax(mean_logits, axis=0).numpy()
     final_index = int(np.argmax(mean_probabilities))
     final_result = {
         "label": index_to_label[final_index],
@@ -124,8 +177,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--model-path",
         type=Path,
-        default=Path("artifacts_cnn") / "eog_1dcnn.pt",
-        help="Path to the saved PyTorch CNN checkpoint.",
+        default=Path("artifacts_cnn"),
+        help="Path to a TensorFlow training artifact directory, .keras model, or a legacy PyTorch checkpoint.",
     )
     parser.add_argument("--ch1-file", type=Path, required=True, help="Horizontal channel recording.")
     parser.add_argument("--ch2-file", type=Path, required=True, help="Vertical channel recording.")
@@ -151,7 +204,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     args = build_parser().parse_args()
-    model, _, index_to_label, config = load_model(args.model_path)
+    model, _, index_to_label, config, backend = load_model(args.model_path)
     window_ms = args.window_ms or int(config.get("window_ms", 1500))
     window_center_offset_ms = int(config.get("window_center_offset_ms", 0))
     action_phase_start_sec = float(config.get("action_phase_start_sec", 1.0))
@@ -159,6 +212,7 @@ def main() -> None:
     preprocessing_config = PreprocessingConfig.from_dict(config.get("preprocessing"))
     result = predict_recording(
         model=model,
+        backend=backend,
         index_to_label=index_to_label,
         ch1_file=args.ch1_file,
         ch2_file=args.ch2_file,

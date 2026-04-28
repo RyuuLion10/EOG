@@ -33,7 +33,6 @@ $venvPython = Join-Path $ProjectRoot ".venv\Scripts\python.exe"
 
 if ($WithExportTools) {
     & $venvPython -m pip install --only-binary=:all: ethos-u-vela==5.0.0
-    & $venvPython -m pip install tensorflow==2.21.0
 }
 
 Write-Host ""

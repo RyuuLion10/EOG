@@ -26,17 +26,17 @@ static constexpr size_t kInputChannels = 2;
 static constexpr size_t kInputElementCount = kInputFrames * kInputChannels;
 static constexpr size_t kClassCount = 5;
 
-static constexpr float kInputScale = 0.08188150078058243f;
+static constexpr float kInputScale = 0.08188153058290482f;
 static constexpr int32_t kInputZeroPoint = 21;
-static constexpr float kOutputScale = 0.0586693100631237f;
-static constexpr int32_t kOutputZeroPoint = 5;
+static constexpr float kOutputScale = 0.04140302538871765f;
+static constexpr int32_t kOutputZeroPoint = 0;
 
 static constexpr const char* kLabels[kClassCount] = {
     "blink",
     "down",
     "left",
     "right",
-    "up",
+    "up"
 };
 } /* namespace eog */
 

@@ -17,7 +17,7 @@ The current deployed behavior is:
 
 ## Repository Layout
 
-- [train_cnn.py](./train_cnn.py): train the 1D CNN
+- [train_cnn.py](./train_cnn.py): train the 1D CNN, now TensorFlow-first
 - [predict_cnn.py](./predict_cnn.py): run PC-side inference on paired recordings
 - [export_m55_npu.py](./export_m55_npu.py): export int8 model for M55/Ethos-U deployment
 - [compile_vela_u55_256.py](./compile_vela_u55_256.py): compile exported model with Vela
@@ -84,20 +84,33 @@ Optional export tools:
 
 ## Training
 
-Train the default CNN:
+Train the default CNN with TensorFlow:
 
 ```powershell
 python train_cnn.py --epochs 12 --patience 4
 ```
 
-Try a specific architecture:
+Legacy PyTorch training is still available if you need to compare old checkpoints:
 
 ```powershell
-python train_cnn.py --model-type baseline_cnn
-python train_cnn.py --model-type shallow_cnn
-python train_cnn.py --model-type cnn_bilstm
-python train_cnn.py --model-type tcn
-python train_cnn.py --model-type cnn_channel_attention
+python train_cnn.py --backend pytorch --model-type baseline_cnn
+```
+
+The TensorFlow-first deployment path currently targets `baseline_cnn`, because it connects directly to:
+
+- TensorFlow/Keras training
+- int8 TFLite export
+- Vela `Ethos-U55-256`
+- board-side `NN_Model_INT8.tflite.cpp`
+
+Other model types below remain available through the legacy PyTorch path:
+
+```powershell
+python train_cnn.py --backend pytorch --model-type baseline_cnn
+python train_cnn.py --backend pytorch --model-type shallow_cnn
+python train_cnn.py --backend pytorch --model-type cnn_bilstm
+python train_cnn.py --backend pytorch --model-type tcn
+python train_cnn.py --backend pytorch --model-type cnn_channel_attention
 ```
 
 Compare multiple architectures:
@@ -132,6 +145,7 @@ Compile with Vela for `Ethos-U55-256`:
 
 ```powershell
 python compile_vela_u55_256.py
+python update_m55m1_payload_model.py
 ```
 
 Generated artifacts are already present in:

@@ -9,6 +9,7 @@ import tensorflow as tf
 import torch
 
 from eog_cnn import PreprocessingConfig, build_window_dataset, load_recordings
+from eog_cnn_tf import PyTorchKaimingUniform
 
 
 class StaticBaselineCNNModule(tf.Module):
@@ -89,6 +90,36 @@ def _fold_conv_batch_norm(
     folded_weight = conv_weight_np * scale[:, np.newaxis, np.newaxis]
     folded_bias = bn_bias_np + (conv_bias_np - running_mean_np) * scale
     return folded_weight, folded_bias
+
+
+def load_tensorflow_training_bundle(
+    checkpoint_path: Path,
+) -> tuple[tf.keras.Model, dict[int, str], dict[str, object]]:
+    if checkpoint_path.is_dir():
+        model_path = checkpoint_path / "eog_1dcnn.keras"
+        if not model_path.exists():
+            raise FileNotFoundError(f"TensorFlow model not found: {model_path}")
+        metadata_path = checkpoint_path / "training_metadata.json"
+    else:
+        model_path = checkpoint_path
+        metadata_path = checkpoint_path.with_name("training_metadata.json")
+
+    if not model_path.exists():
+        raise FileNotFoundError(f"TensorFlow model not found: {model_path}")
+    if not metadata_path.exists():
+        raise FileNotFoundError(f"TensorFlow metadata not found: {metadata_path}")
+
+    model = tf.keras.models.load_model(
+        model_path,
+        compile=False,
+        custom_objects={"PyTorchKaimingUniform": PyTorchKaimingUniform},
+    )
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    raw_index_to_label = metadata["index_to_label"]
+    index_to_label = {int(k): str(v) for k, v in raw_index_to_label.items()}
+    config = dict(metadata["config"])
+    config["backend"] = "tensorflow"
+    return model, index_to_label, config
 
 
 def build_export_module_from_checkpoint(
@@ -180,14 +211,17 @@ def build_representative_windows(
 
 
 def export_tflite_int8(
-    model: tf.Module,
+    model: tf.Module | tf.keras.Model,
     representative_windows: np.ndarray,
 ) -> bytes:
     input_length = int(representative_windows.shape[1])
-    concrete_fn = tf.function(model.__call__).get_concrete_function(
-        tf.TensorSpec(shape=[1, input_length, 2], dtype=tf.float32, name="eog_input")
-    )
-    converter = tf.lite.TFLiteConverter.from_concrete_functions([concrete_fn], model)
+    if isinstance(model, tf.keras.Model):
+        converter = tf.lite.TFLiteConverter.from_keras_model(model)
+    else:
+        concrete_fn = tf.function(model.__call__).get_concrete_function(
+            tf.TensorSpec(shape=[1, input_length, 2], dtype=tf.float32, name="eog_input")
+        )
+        converter = tf.lite.TFLiteConverter.from_concrete_functions([concrete_fn], model)
     converter.optimizations = [tf.lite.Optimize.DEFAULT]
 
     def representative_dataset() -> object:
@@ -306,8 +340,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--checkpoint",
         type=Path,
-        default=Path("artifacts_cnn") / "eog_1dcnn.pt",
-        help="Path to the trained PyTorch checkpoint.",
+        default=Path("artifacts_cnn"),
+        help="Path to a TensorFlow training artifact directory, .keras model, or a legacy PyTorch checkpoint.",
     )
     parser.add_argument(
         "--data-dir",
@@ -329,8 +363,25 @@ def main() -> None:
     args = build_parser().parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
-    checkpoint = torch.load(args.checkpoint, map_location="cpu")
-    model, index_to_label, config = build_export_module_from_checkpoint(checkpoint)
+    if args.checkpoint.is_dir():
+        keras_candidate = args.checkpoint / "eog_1dcnn.keras"
+        pt_candidate = args.checkpoint / "eog_1dcnn.pt"
+        if keras_candidate.exists():
+            model, index_to_label, config = load_tensorflow_training_bundle(args.checkpoint)
+        elif pt_candidate.exists():
+            checkpoint = torch.load(pt_candidate, map_location="cpu")
+            model, index_to_label, config = build_export_module_from_checkpoint(checkpoint)
+        else:
+            raise FileNotFoundError(
+                f"No supported checkpoint found in {args.checkpoint}. "
+                "Expected eog_1dcnn.keras or eog_1dcnn.pt."
+            )
+    elif args.checkpoint.suffix.lower() in {".keras", ".h5"}:
+        model, index_to_label, config = load_tensorflow_training_bundle(args.checkpoint)
+    else:
+        checkpoint = torch.load(args.checkpoint, map_location="cpu")
+        model, index_to_label, config = build_export_module_from_checkpoint(checkpoint)
+
     representative_windows = build_representative_windows(
         data_dir=args.data_dir,
         config=config,
@@ -350,6 +401,7 @@ def main() -> None:
     output_scale, output_zero_point = output_details["quantization"]
     metadata = {
         "checkpoint": str(args.checkpoint),
+        "backend": str(config.get("backend", "pytorch")),
         "model_type": config.get("model_type", "baseline_cnn"),
         "input_shape": list(map(int, input_details["shape"])),
         "input_dtype": str(np.dtype(input_details["dtype"]).name),
