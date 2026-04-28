@@ -55,8 +55,6 @@ constexpr const char* kWifiSsid = "M55_EOG";
 constexpr const char* kWifiPassword = "12345678";
 constexpr uint16_t kWifiServerPort = 5000U;
 constexpr size_t kSlidingWindowStrideSamples = 250U;
-constexpr float kControlDecisionMinPeakProbability = 0.70f;
-constexpr size_t kControlDecisionMinVotes = 2U;
 
 static float g_ch0Cycle[eog::kCycleSamples] ACTIVATION_BUF_ATTRIBUTE;
 static float g_ch1Cycle[eog::kCycleSamples] ACTIVATION_BUF_ATTRIBUTE;
@@ -380,11 +378,11 @@ void WifiSendDecisionForLabel(size_t labelIndex)
     const char* label = eog::kLabels[labelIndex];
     char payload = '\0';
 
-    if (std::strcmp(label, "right") == 0)
+    if (std::strcmp(label, "up") == 0)
     {
         payload = '1';
     }
-    else if (std::strcmp(label, "left") == 0)
+    else if (std::strcmp(label, "down") == 0)
     {
         payload = '0';
     }
@@ -432,7 +430,7 @@ void PrintStreamingHelp()
            (unsigned)(eog::kWindowEndSample - 1),
            (unsigned)eog::kWindowSamples);
     printf("  final result  : aggregate all window scores into one class\n");
-    printf("  control out   : use strongest left/right action window\n");
+    printf("  control out   : always use strongest down/up action window\n");
     printf("Commands: help | reset | infer\n");
     printf("Input and log share the same COM port in this build.\n");
 }
@@ -836,20 +834,18 @@ bool RunInferenceOnCurrentCycle(arm::app::NNModel& model, TfLiteTensor* inputTen
            (unsigned)(peakWindowStarts[finalIdx] + eog::kWindowSamples - 1U));
     PrintPrediction(peakWindowResults[finalIdx]);
 
-    const size_t leftIdx = FindLabelIndex("left");
-    const size_t rightIdx = FindLabelIndex("right");
+    const size_t downIdx = FindLabelIndex("down");
+    const size_t upIdx = FindLabelIndex("up");
     size_t controlIdx = eog::kClassCount;
 
-    if ((leftIdx < eog::kClassCount) && (rightIdx < eog::kClassCount))
+    if ((downIdx < eog::kClassCount) && (upIdx < eog::kClassCount))
     {
-        controlIdx = (peakProbabilities[rightIdx] > peakProbabilities[leftIdx]) ?
-            rightIdx :
-            leftIdx;
+        controlIdx = (peakProbabilities[upIdx] > peakProbabilities[downIdx]) ?
+            upIdx :
+            downIdx;
     }
 
-    if ((controlIdx < eog::kClassCount) &&
-        (peakProbabilities[controlIdx] >= kControlDecisionMinPeakProbability) &&
-        (voteCounts[controlIdx] >= kControlDecisionMinVotes))
+    if (controlIdx < eog::kClassCount)
     {
         printf("\nControl decision: %s (peak=%.4f, votes=%u, window=[%u..%u])\n",
                eog::kLabels[controlIdx],
@@ -861,17 +857,7 @@ bool RunInferenceOnCurrentCycle(arm::app::NNModel& model, TfLiteTensor* inputTen
     }
     else
     {
-        printf("\nControl decision: suppressed");
-        if (controlIdx < eog::kClassCount)
-        {
-            printf(" (best action=%s, peak=%.4f, votes=%u, need peak>=%.2f and votes>=%u)",
-                   eog::kLabels[controlIdx],
-                   (double)peakProbabilities[controlIdx],
-                   (unsigned)voteCounts[controlIdx],
-                   (double)kControlDecisionMinPeakProbability,
-                   (unsigned)kControlDecisionMinVotes);
-        }
-        printf("\n");
+        printf("\nControl decision: unavailable (down/up label not found)\n");
     }
 
     return true;
