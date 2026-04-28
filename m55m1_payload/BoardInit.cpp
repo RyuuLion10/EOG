@@ -11,7 +11,7 @@
 #endif
 
 #define DESIGN_NAME "M55M1"
-#define SENSOR_UART      UART1
+#define SENSOR_UART      UART2
 #define SENSOR_UART_BAUD 115200U
 #define WIFI_UART        UART8
 #define WIFI_UART_BAUD   115200U
@@ -37,9 +37,9 @@ static void SYS_Init(void)
     CLK_EnableModuleClock(GPIOH_MODULE);
     CLK_EnableModuleClock(GPIOI_MODULE);
     CLK_EnableModuleClock(GPIOJ_MODULE);
-    CLK_EnableModuleClock(UART1_MODULE);
+    CLK_EnableModuleClock(UART2_MODULE);
     CLK_EnableModuleClock(UART8_MODULE);
-    CLK_SetModuleClock(UART1_MODULE, CLK_UARTSEL0_UART1SEL_HXT, CLK_UARTDIV0_UART1DIV(1));
+    CLK_SetModuleClock(UART2_MODULE, CLK_UARTSEL0_UART2SEL_HXT, CLK_UARTDIV0_UART2DIV(1));
     CLK_SetModuleClock(UART8_MODULE, CLK_UARTSEL1_UART8SEL_HIRC, CLK_UARTDIV1_UART8DIV(1));
     SYS_ResetModule(SYS_UART8RST);
 
@@ -51,9 +51,10 @@ static void SYS_Init(void)
     SetDebugUartCLK();
     SetDebugUartMFP();
 
-    SET_UART1_RXD_PB2();
-    SET_UART1_TXD_PB3();
-
+    //SET_UART1_RXD_PB2();
+    //SET_UART1_TXD_PB3();
+    SET_UART2_RXD_PB0();
+    SET_UART2_TXD_PB1();
     SET_UART8_TXD_PJ0();
     SET_UART8_RXD_PJ1();
     SET_UART8_nCTS_PI14();
@@ -73,7 +74,7 @@ int BoardInit(void)
     SYS_LockReg();
 
     info("%s: complete\n", __FUNCTION__);
-    info("Sensor UART: UART1 @ %u baud (PB2=RX, PB3=TX)\n", SENSOR_UART_BAUD);
+    info("Sensor UART: UART2 @ %u baud (PB0=RX, PB1=TX)\n", SENSOR_UART_BAUD);
     info("WiFi UART: UART8 @ %u baud (PJ0=TX, PJ1=RX, PD2=RST)\n", WIFI_UART_BAUD);
 
 #if defined(ARM_NPU)

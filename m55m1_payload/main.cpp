@@ -41,7 +41,7 @@ namespace
 constexpr size_t kUartLineBufferSize = 96;
 
 // ★ 改：感測器資料從 UART1 進，DEBUG_PORT 留給 printf
-static UART_T* const kSensorUart = UART1;
+static UART_T* const kSensorUart = UART2;
 static UART_T* const kWifiUart   = UART8;
 
 // ★ 新：UART1 baudrate (要跟 ESP32 一致)
@@ -135,7 +135,7 @@ void WifiProcessLine(const char* line)
         printf("[WiFi] Module ready\n");
         return;
     }
-    printf("[WiFi123] %s\n", line);
+    //printf("[WiFi123] %s\n", line);
 }
 
 void WifiPollRx()
@@ -316,7 +316,7 @@ void WifiSendDecisionForLabel(size_t labelIndex)
 void PrintStreamingHelp()
 {
     printf("\n=== EOG raw-cycle mode ready ===\n");
-        printf("Sensor UART : UART1 (PB3=TX, PB2=RX), %u 8N1\n",
+        printf("Sensor UART : UART2 (PB3=TX, PB2=RX), %u 8N1\n",
             (unsigned)kSensorUartBaud);
     printf("Log UART    : DEBUG_PORT / USB virtual COM\n");
     // ★ 改：說明新格式
@@ -631,6 +631,8 @@ bool RunInferenceOnCurrentCycle(arm::app::NNModel& model, TfLiteTensor* inputTen
 
 bool HandleLine(arm::app::NNModel& model, TfLiteTensor* inputTensor, char* line)
 {
+    printf("RX: %s\n", line);
+
     if (std::strcmp(line, "help")  == 0) { PrintStreamingHelp(); return true; }
     if (std::strcmp(line, "reset") == 0) {
         ResetCycleBuffer();
@@ -693,17 +695,17 @@ static void SensorUart_Init()
 {
     SYS_UnlockReg();
 
-    CLK_EnableModuleClock(UART1_MODULE);
-    CLK_SetModuleClock(UART1_MODULE,
-                       CLK_UARTSEL0_UART1SEL_HIRC,
-                       CLK_UARTDIV0_UART1DIV(1));
+    CLK_EnableModuleClock(UART2_MODULE);
+    CLK_SetModuleClock(UART2_MODULE,
+                       CLK_UARTSEL0_UART2SEL_HIRC,
+                       CLK_UARTDIV0_UART2DIV(1));
 
-    SET_UART1_RXD_PB2();
-    SET_UART1_TXD_PB3();
+    SET_UART2_RXD_PB0();
+    SET_UART2_TXD_PB1();
 
-    UART_Open(UART1, kSensorUartBaud);
-    UART_RESET_RXFIFO(UART1);
-    UART_RESET_TXFIFO(UART1);
+    UART_Open(UART2, kSensorUartBaud);
+    UART_RESET_RXFIFO(UART2);
+    UART_RESET_TXFIFO(UART2);
 
     SYS_LockReg();
 }
@@ -712,6 +714,7 @@ int main()
 {
     printf("Starting EOG 1D-CNN demo on M55M1\n");
     BoardInit();
+
 
     // ★ 新：感測 UART1 初始化（在 BoardInit 後、其他事情之前）
     SensorUart_Init();
@@ -736,13 +739,13 @@ int main()
     TfLiteTensor* inputTensor  = model.GetInputTensor(0);
     TfLiteTensor* outputTensor = model.GetOutputTensor(0);
 
-    printf("\n=== EOG 1D-CNN on M55M1 (UART1 input) ===\n");
+    printf("\n=== EOG 1D-CNN on M55M1 (UART2 input) ===\n");
     printf("Model size : %lu bytes\n", (unsigned long)arm::app::nn::GetModelLen());
     printf("Input shape: [1, %u, %u]\n",
            (unsigned)eog::kInputFrames, (unsigned)eog::kInputChannels);
     printf("Cycle size : %u frames @ %u Hz\n",
            (unsigned)eog::kCycleSamples, (unsigned)eog::kBoardSampleRateHz);
-    printf("Sensor UART: UART1 PG0/PG1 @ %u\n", (unsigned)kSensorUartBaud);
+    printf("Sensor UART: UART2 PG0/PG1 @ %u\n", (unsigned)kSensorUartBaud);
     printf("Output size: %lu bytes\n", (unsigned long)outputTensor->bytes);
     printf("Mode       : %s\n",
 #if defined(EOG_USE_ETHOS_U)
